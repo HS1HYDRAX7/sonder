@@ -199,11 +199,8 @@ class TOPBAR_MT_editor_menus(Menu):
     def draw(self, context):
         layout = self.layout
 
-        # Allow calling this menu directly (this might not be a header area).
-        if getattr(context.area, "show_menus", False):
-            layout.menu("TOPBAR_MT_blender", text="", icon='BLENDER')
-        else:
-            layout.menu("TOPBAR_MT_blender", text="Blender")
+        # Sonder identity: never show the engine's logo in the top bar.
+        layout.menu("TOPBAR_MT_blender", text="Sonder")
 
         layout.menu("TOPBAR_MT_file")
         layout.menu("TOPBAR_MT_edit")
@@ -218,13 +215,21 @@ class TOPBAR_MT_editor_menus(Menu):
 
 
 class TOPBAR_MT_blender(Menu):
-    bl_label = "Blender"
+    bl_label = "Sonder"
 
     def draw(self, _context):
         layout = self.layout
 
+        layout.operator("sonder.new_project", text="New Sonder Project", icon='FILE_NEW')
+        layout.operator("sonder.open_project", text="Open Sonder Project...", icon='FILE_FOLDER')
+        layout.operator("sonder.save_project", text="Save Sonder Project", icon='FILE_TICK')
+        layout.operator("sonder.save_project_as", text="Save Sonder Project As...")
+        layout.operator("sonder.export_blend", text="Export .blend Copy...", icon='EXPORT')
+
+        layout.separator()
+
         layout.operator("wm.splash")
-        layout.operator("wm.splash_about")
+        layout.operator("sonder.about", text="About Sonder")
 
         layout.separator()
 
@@ -254,20 +259,24 @@ class TOPBAR_MT_file(Menu):
 
         layout.operator_context = 'INVOKE_AREA'
         layout.menu("TOPBAR_MT_file_new", text="New", text_ctxt=i18n_contexts.id_windowmanager, icon='FILE_NEW')
-        layout.operator("wm.open_mainfile", text="Open...", icon='FILE_FOLDER')
+        layout.operator("sonder.open_project", text="Open Sonder Project...", icon='FILE_FOLDER')
+        layout.operator("sonder.save_project", text="Save Sonder Project", icon='FILE_TICK')
+        layout.operator("sonder.save_project_as", text="Save Sonder Project As...")
+        layout.operator("wm.open_mainfile", text="Open .blend File...", icon='FILE_FOLDER')
         layout.menu("TOPBAR_MT_file_open_recent")
         layout.operator("wm.revert_mainfile")
         layout.menu("TOPBAR_MT_file_recover")
 
         layout.separator()
 
+        layout.label(text="Engine Files (.blend compatibility)")
         layout.operator_context = 'EXEC_AREA' if context.blend_data.is_saved else 'INVOKE_AREA'
-        layout.operator("wm.save_mainfile", text="Save", icon='FILE_TICK').show_save_modified_images_dialog = True
+        layout.operator("wm.save_mainfile", text="Save .blend", icon='FILE_TICK').show_save_modified_images_dialog = True
 
         layout.operator_context = 'INVOKE_AREA'
-        layout.operator("wm.save_as_mainfile", text="Save As...").show_save_modified_images_dialog = True
+        layout.operator("wm.save_as_mainfile", text="Save As (.blend)...").show_save_modified_images_dialog = True
         layout.operator_context = 'INVOKE_AREA'
-        save_copy = layout.operator("wm.save_as_mainfile", text="Save Copy...")
+        save_copy = layout.operator("wm.save_as_mainfile", text="Save Copy (.blend)...")
         save_copy.copy = True
         save_copy.show_save_modified_images_dialog = True
 
@@ -352,6 +361,8 @@ class TOPBAR_MT_file_new(Menu):
 
         # Draw application templates.
         if not use_more:
+            layout.operator("sonder.new_project", text="Sonder Project", icon='FILE_NEW')
+            layout.separator()
             props = layout.operator("wm.read_homefile", text="General", icon='FILE_NEW')
             props.app_template = ""
 
@@ -413,7 +424,7 @@ class TOPBAR_MT_file_defaults(Menu):
         layout.operator("wm.save_homefile")
         if app_template:
             display_name = bpy.path.display_name(iface_(app_template))
-            props = layout.operator("wm.read_factory_settings", text="Load Factory Blender Settings")
+            props = layout.operator("wm.read_factory_settings", text="Load Factory Sonder Settings")
             props.app_template = app_template
             props = layout.operator(
                 "wm.read_factory_settings",
@@ -802,28 +813,19 @@ class TOPBAR_MT_help(Menu):
 
         show_developer = context.preferences.view.show_developer_ui
 
-        layout.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
-        layout.operator("wm.url_open", text="Support").url = "https://www.blender.org/support"
-        layout.operator("wm.url_open", text="User Communities").url = "https://www.blender.org/community/"
-        layout.operator("wm.url_open", text="Get Involved").url = "https://www.blender.org/get-involved/"
-        layout.operator("wm.url_open_preset", text="Release Notes").type = 'RELEASE_NOTES'
+        layout.operator("sonder.about", text="About Sonder", icon='INFO')
+        layout.operator("wm.url_open", text="Sonder Website", icon='URL').url = "https://monocross-studios.vercel.app/"
+        layout.operator("sonder.open_project", text="Open Sonder Project...", icon='FILE_FOLDER')
 
         layout.separator()
 
         if show_developer:
-            layout.operator(
-                "wm.url_open",
-                text="Developer Documentation",
-                icon='URL',
-            ).url = "https://developer.blender.org/docs/"
-            layout.operator("wm.url_open", text="Developer Community").url = "https://devtalk.blender.org"
-            layout.operator("wm.url_open_preset", text="Python API Reference").type = 'API'
+            layout.operator("wm.url_open_preset", text="Engine Python API Reference").type = 'API'
             layout.operator("wm.operator_cheat_sheet", icon='TEXT')
 
         layout.separator()
 
-        layout.operator("wm.url_open_preset", text="Report a Bug", icon='URL').type = 'BUG'
-        layout.operator("wm.sysinfo")
+        layout.operator("wm.sysinfo", text="Engine Diagnostics")
 
 
 class TOPBAR_MT_file_context_menu(Menu):

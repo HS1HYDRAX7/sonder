@@ -23,6 +23,7 @@
 #include "GPU_debug.hh"
 #include "draw_cache.hh"
 #include "draw_debug.hh"
+#include "draw_device_tier.hh"
 
 namespace blender::eevee {
 
@@ -578,6 +579,15 @@ void ShadowModule::init()
   blender::Scene &scene = *inst_.scene;
 
   global_lod_bias_ = (1.0f - scene.eevee.shadow_resolution_scale) * SHADOW_TILEMAP_LOD;
+#ifdef __ANDROID__
+  /* Tier 1 renders each shadow level at half resolution: on a low-RAM tiler the
+   * shadow pass shares bandwidth with EEVEE's full-res render targets, and one
+   * extra LOD is the cheapest quality knob that exists here. Never sharper than
+   * what the user asked for -- the bias only ever increases. */
+  if (blender::draw::device_is_quality_constrained()) {
+    global_lod_bias_ = math::max(global_lod_bias_, 1.0f);
+  }
+#endif
 
   do_full_update_ |= assign_if_different(
       data_.use_debug_cost, bool32_t(inst_.debug_mode == eDebugMode::DEBUG_SHADOW_ATOMIC_COST));
@@ -600,6 +610,16 @@ void ShadowModule::init()
   if (enabled_) {
     data_.ray_count = clamp_i(scene.eevee.shadow_ray_count, 1, SHADOW_MAX_RAY);
     data_.step_count = clamp_i(scene.eevee.shadow_step_count, 1, SHADOW_MAX_STEP);
+#  ifdef __ANDROID__
+    /* Tier 1: every extra shadow ray re-runs the full occlusion search per pixel
+     * and the viewport on a low-RAM tiler is bandwidth-bound already; soft shadows
+     * are what users turn off first there. Sharp single-sample shadows keep the
+     * frame budget for the actual scene. */
+    if (inst_.is_viewport() && blender::draw::device_is_quality_constrained()) {
+      data_.ray_count = 1;
+      data_.step_count = 1;
+    }
+#  endif
   }
   else {
     data_.ray_count = 1;
@@ -619,9 +639,21 @@ void ShadowModule::init()
    * right up to the point where Android SIGKILLed the foreground application. Cap it on Android
    * regardless of how much memory the device reports.
    *
-   * 64MB still holds a useful number of shadow pages for a phone-sized viewport; the pool is a
-   * cache, so a smaller one costs shadow detail at a distance, not correctness. */
-  pool_size_mb = min_ii(pool_size_mb, 64);
+   * The cap follows the device tier: the pool is a cache, so a smaller one costs
+   * shadow detail at a distance, not correctness. A flagship can afford 128MB and
+   * keeps noticeably crisper shadows from it; a low-RAM device trades distance
+   * detail for the memory that EEVEE's render targets need. */
+  switch (blender::draw::device_perf_tier()) {
+    case 1:
+      pool_size_mb = min_ii(pool_size_mb, 48);
+      break;
+    case 2:
+      pool_size_mb = min_ii(pool_size_mb, 64);
+      break;
+    default:
+      pool_size_mb = min_ii(pool_size_mb, 128);
+      break;
+  }
 #endif
   const size_t pool_byte_size = enabled_ ? size_t(pool_size_mb) * square_i(1024) : 1;
   const size_t page_byte_size = square_i(shadow_page_size_) * sizeof(int);

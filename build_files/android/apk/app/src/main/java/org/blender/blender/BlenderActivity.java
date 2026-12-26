@@ -90,6 +90,10 @@ public class BlenderActivity extends NativeActivity {
      * and Blender reads both of these during its Python initialization. */
     setUpPythonInterpreter();
     publishHardwareNames();
+    /* Sonder branding: official splash, official-banner slot and the
+     * Sonder helper env.  Runs before native init so the window manager
+     * sees the custom splash on its very first draw. */
+    publishSonderRuntimeEnv();
     /* Also before super.onCreate(): the glue reads this while building argv. */
     publishLaunchFile(getIntent());
     super.onCreate(state);
@@ -134,11 +138,82 @@ public class BlenderActivity extends NativeActivity {
     setIntent(intent);
     String path = resolveBlendPath(intent);
     if (path != null) {
-      /* Queued in GHOST and turned into GHOST_kEventOpenMainFile on Blender's own
-       * thread, which wm_window.cc already answers with WM_OT_open_mainfile -- the
-       * same operator the File menu uses, so the unsaved-changes prompt and the
-       * recent files list behave the way they do everywhere else. */
-      nativeOpenMainFile(path);
+      if (isSonderFile(path)) {
+        /* Sonder projects are loaded by the Sonder Python layer (they are not
+         * .blend files, so wm.open_mainfile cannot read them).  The request is
+         * left in a small file polled by the Sonder file watcher. */
+        requestSonderOpen(path);
+      }
+      else {
+        /* Queued in GHOST and turned into GHOST_kEventOpenMainFile on Blender's own
+         * thread, which wm_window.cc already answers with WM_OT_open_mainfile -- the
+         * same operator the File menu uses, so the unsaved-changes prompt and the
+         * recent files list behave the way they do everywhere else. */
+        nativeOpenMainFile(path);
+      }
+    }
+  }
+
+  private static boolean isSonderFile(String path) {
+    return path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".snd");
+  }
+
+  /** Hand a warm-start .snd request to the Sonder Python file watcher. */
+  private void requestSonderOpen(String path) {
+    try {
+      File request = new File(getFilesDir(), "sonder_open_request");
+      File tmp = new File(getFilesDir(), "sonder_open_request.tmp");
+      try (FileOutputStream out = new FileOutputStream(tmp)) {
+        out.write(path.getBytes("UTF-8"));
+      }
+      if (!tmp.renameTo(request)) {
+        try (FileOutputStream out = new FileOutputStream(request)) {
+          out.write(path.getBytes("UTF-8"));
+        }
+        tmp.delete();
+      }
+    }
+    catch (Exception ex) {
+      Log.w(TAG, "cannot queue Sonder project " + path, ex);
+    }
+  }
+
+  /**
+   * Publish the Sonder paths the native splash and the Python layer consume.
+   * The custom splash overrides the compiled-in Blender splash drawable without
+   * touching libblender.so.  The banner is only published when a banner file
+   * exists: the slot stays empty (no invented or Blender placeholder banner).
+   */
+  private void publishSonderRuntimeEnv() {
+    try {
+      Os.setenv("SONDER_FILES_DIR", getFilesDir().getAbsolutePath(), true);
+      File runtime = new File(getFilesDir(), "blender/" + VERSION + "/datafiles/sonder");
+      File splash = new File(runtime, "splash.png");
+      if (splash.isFile()) {
+        Os.setenv("BLENDER_CUSTOM_SPLASH", splash.getAbsolutePath(), true);
+      }
+      File banner = null;
+      File external = new File(Environment.getExternalStorageDirectory(), "Sonder/banner.png");
+      if (external.isFile()) {
+        banner = external;
+      }
+      else {
+        File bundled = new File(runtime, "banner.png");
+        if (bundled.isFile()) {
+          banner = bundled;
+        }
+      }
+      if (banner != null) {
+        Os.setenv("BLENDER_CUSTOM_SPLASH_BANNER", banner.getAbsolutePath(), true);
+        Log.i(TAG, "Sonder banner slot: " + banner.getAbsolutePath());
+      }
+      File logo = new File(runtime, "logo.png");
+      if (logo.isFile()) {
+        Os.setenv("SONDER_LOGO", logo.getAbsolutePath(), true);
+      }
+    }
+    catch (Exception ex) {
+      Log.w(TAG, "cannot publish Sonder branding env", ex);
     }
   }
 
@@ -157,7 +232,14 @@ public class BlenderActivity extends NativeActivity {
       return;
     }
     try {
-      Os.setenv("BLENDER_ANDROID_OPEN_FILE", path, true);
+      if (isSonderFile(path)) {
+        /* Not passed in argv: Blender's argument parser would try to read it as a
+         * .blend.  The Sonder startup module opens it once the UI exists. */
+        Os.setenv("SONDER_ANDROID_OPEN_FILE", path, true);
+      }
+      else {
+        Os.setenv("BLENDER_ANDROID_OPEN_FILE", path, true);
+      }
     }
     catch (Exception ex) {
       Log.w(TAG, "cannot publish launch file", ex);
@@ -315,21 +397,26 @@ public class BlenderActivity extends NativeActivity {
       name = "opened.blend";
     }
     name = new File(name).getName().replace("..", "_");
-    return name.toLowerCase().endsWith(".blend") ? name : name + ".blend";
+    String lower = name.toLowerCase(java.util.Locale.ROOT);
+    /* Keep Sonder projects as .snd so the launch/singleTask path recognises them. */
+    return (lower.endsWith(".blend") || lower.endsWith(".snd")) ? name : name + ".blend";
   }
 
   /* Hide the status/navigation bars so they don't overlap Blender's own menus
    * (the top File/Edit/… bar and the bottom timeline). Sticky immersive lets the
-   * user swipe from an edge to reveal the bars temporarily. */
+   * user swipe from an edge to reveal the bars temporarily.
+   *
+   * WindowInsetsController is the supported path from API 30 on, and this app's
+   * minSdk is 31, so no legacy fallback is kept. BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+   * is the sticky-immersive equivalent: a swipe reveals the bars temporarily. */
   private void enterImmersive() {
-    View d = getWindow().getDecorView();
-    d.setSystemUiVisibility(
-        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-        | View.SYSTEM_UI_FLAG_FULLSCREEN
-        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    getWindow().setDecorFitsSystemWindows(false);
+    final android.view.WindowInsetsController c = getWindow().getInsetsController();
+    if (c != null) {
+      c.hide(android.view.WindowInsets.Type.systemBars());
+      c.setSystemBarsBehavior(
+          android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
   }
 
   @Override
@@ -339,6 +426,16 @@ public class BlenderActivity extends NativeActivity {
      * or a system dialog); re-apply it. */
     if (hasFocus) {
       enterImmersive();
+    }
+    /* Keep the display awake while Blender owns the foreground. A render or a long
+     * viewport session with no touches looks exactly like idle to the platform, and
+     * the screen going to sleep tears down the surface mid-work. FLAG_KEEP_SCREEN_ON
+     * only applies while this window is focused, so backgrounding releases it. */
+    if (hasFocus) {
+      getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    else {
+      getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
   }
 
@@ -522,9 +619,11 @@ public class BlenderActivity extends NativeActivity {
       }
     }
     try (InputStream is = getAssets().open(RUNTIME_ZIP, AssetManager.ACCESS_STREAMING);
-         ZipInputStream zis = new ZipInputStream(is)) {
+         ZipInputStream zis = new ZipInputStream(new java.io.BufferedInputStream(is, 131072))) {
       ZipEntry e;
-      byte[] buf = new byte[65536];
+      byte[] buf = new byte[131072];
+      long written = 0;
+      long next_report = 32 << 20;
       while ((e = zis.getNextEntry()) != null) {
         File out = new File(root, e.getName());
         if (e.isDirectory()) {
@@ -535,11 +634,20 @@ public class BlenderActivity extends NativeActivity {
         if (parent != null) {
           parent.mkdirs();
         }
-        try (OutputStream os = new FileOutputStream(out)) {
+        /* Buffered: the payload is a few hundred small .py files plus large .mo
+         * catalogues; an unbuffered FileOutputStream costs one syscall per read
+         * chunk, and the buffer doubles the effective size in one line. */
+        try (OutputStream os = new java.io.BufferedOutputStream(
+                 new FileOutputStream(out), 131072)) {
           int n;
           while ((n = zis.read(buf)) > 0) {
             os.write(buf, 0, n);
           }
+        }
+        written += e.getSize();
+        if (written >= next_report) {
+          Log.i(TAG, "runtime extraction: " + (written >> 20) + " MB");
+          next_report += 32 << 20;
         }
       }
       marker.createNewFile();

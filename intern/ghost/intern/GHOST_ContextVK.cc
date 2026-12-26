@@ -1450,8 +1450,28 @@ static GHOST_TSuccess selectPresentMode(const GHOST_TVSyncModes vsync,
    * When low latency is required (paint cursor) we should select mailbox, otherwise we can do FIFO
    * to reduce CPU/GPU usage. */
 #ifdef __ANDROID__
-  /* MAILBOX needs a third full-screen swapchain image; skip it only where memory is tight. */
-  const bool prefer_double_buffering = GHOST_android_is_low_memory_device();
+  /* On mobile the panel is the pacing target: rendering faster than its refresh
+   * is heat and battery for nothing, so FIFO is the default. The property allows
+   * forcing a mode for a comparison (0 = immediate, 1 = fifo, 2 = mailbox); on a
+   * memory-tight device MAILBOX is skipped because it needs a third image. */
+  const int32_t pacing = GHOST_android_frame_pacing();
+  if (pacing == 0) {
+    for (const VkPresentModeKHR present_mode : presents) {
+      if (present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR) {
+        *r_presentMode = present_mode;
+        return GHOST_kSuccess;
+      }
+    }
+  }
+  const bool prefer_double_buffering = (pacing == 1) || GHOST_android_is_low_memory_device();
+  if (!prefer_double_buffering) {
+    for (const VkPresentModeKHR present_mode : presents) {
+      if (present_mode == VK_PRESENT_MODE_MAILBOX_KHR) {
+        *r_presentMode = present_mode;
+        return GHOST_kSuccess;
+      }
+    }
+  }
 #else
   const bool prefer_double_buffering = false;
 #endif
@@ -1832,7 +1852,15 @@ GHOST_TSuccess GHOST_ContextVK::recreateSwapchain(bool use_hdr_swapchain)
 void GHOST_ContextVK::destroySwapchainPresentFences(VkSwapchainKHR swapchain)
 {
   GHOST_DeviceVK &device_vk = vulkan_instance.value().device.value();
-  const std::vector<VkFence> &fences = present_fences_[swapchain];
+  /* find() rather than operator[]: the operator inserts an empty entry when the
+   * swapchain is absent, which is then immediately erased again -- and a stray
+   * call here (a discard pile that outlived its swapchain, say) would grow the
+   * map by one dead key every time. */
+  const auto it = present_fences_.find(swapchain);
+  if (it == present_fences_.end()) {
+    return;
+  }
+  const std::vector<VkFence> &fences = it->second;
   if (!fences.empty()) {
     device_vk.functions.vkWaitForFences(
         device_vk.vk_device, fences.size(), fences.data(), VK_TRUE, UINT64_MAX);
@@ -1840,7 +1868,7 @@ void GHOST_ContextVK::destroySwapchainPresentFences(VkSwapchainKHR swapchain)
       device_vk.functions.vkDestroyFence(device_vk.vk_device, fence, nullptr);
     }
   }
-  present_fences_.erase(swapchain);
+  present_fences_.erase(it);
 }
 
 GHOST_TSuccess GHOST_ContextVK::destroySwapchain()

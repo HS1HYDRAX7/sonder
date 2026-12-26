@@ -299,15 +299,34 @@ cp "$STAGE/base.apk" "$OUT"
 ( cd "$STAGE" && zip -qr "$OUT" lib )
 
 echo "[apk] signing"
-KS="$BUILD_BASE/android-debug.keystore"  # persistent: stable signature across runs
-if [ ! -f "$KS" ]; then
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KS" -storepass android \
-    -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+# Release signing, when configured: BLENDER_ANDROID_RELEASE_KEYSTORE (+ optional
+# _KS_PASS, _KEY_ALIAS, _KEY_PASS) points at a real keystore, and the APK is
+# signed with it — that is what makes a build installable as an update over a
+# previous release rather than only a debug sideload. Without it the persistent
+# debug keystore below is used, which keeps a stable signature across local
+# builds so reinstalling an updated APK never demands an uninstall.
+KS="${BLENDER_ANDROID_RELEASE_KEYSTORE:-$BUILD_BASE/android-debug.keystore}"
+if [ -n "${BLENDER_ANDROID_RELEASE_KEYSTORE:-}" ]; then
+  KS_PASS="${BLENDER_ANDROID_RELEASE_KS_PASS:?BLENDER_ANDROID_RELEASE_KS_PASS required}"
+  KS_ALIAS="${BLENDER_ANDROID_RELEASE_KEY_ALIAS:?BLENDER_ANDROID_RELEASE_KEY_ALIAS required}"
+  KEY_PASS="${BLENDER_ANDROID_RELEASE_KEY_PASS:-$KS_PASS}"
+  echo "[apk] release signing with $KS (alias: $KS_ALIAS)"
+else
+  # persistent: stable signature across runs
+  if [ ! -f "$KS" ]; then
+    "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KS" -storepass android \
+      -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+      -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  fi
+  KS_PASS="android"
+  KS_ALIAS="androiddebugkey"
+  KEY_PASS="android"
 fi
 "$BT/zipalign" -f -p 4 "$OUT" "$STAGE/blender-aligned.apk"
 mv "$STAGE/blender-aligned.apk" "$OUT"
-"$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android "$OUT"
+"$BT/apksigner" sign \
+  --ks "$KS" --ks-pass "pass:$KS_PASS" --ks-key-alias "$KS_ALIAS" \
+  --key-pass "pass:$KEY_PASS" "$OUT"
 
 echo "[apk] done -> $OUT"
 ls -lh "$OUT"

@@ -24,6 +24,7 @@
 #include "draw_context_private.hh"
 #include "draw_debug.hh"
 #include "draw_defines.hh"
+#include "draw_device_tier.hh"
 #include "draw_manager.hh"
 #include "draw_pass.hh"
 #include "draw_shader.hh"
@@ -166,11 +167,14 @@ void Manager::end_sync()
   sync_layer_attributes();
 
 #ifdef __ANDROID__
+  if (blender::draw::resource_finalize_needs_cpu_fallback())
   /* The Adreno 750 driver used by the Galaxy S24 Ultra rejects the
    * `draw_resource_finalize` compute pipeline with VK_ERROR_UNKNOWN. This work is small and was
    * historically done on the CPU, so keep the exact same data transformation here and upload the
-   * finalized buffers below. Other compute pipelines remain available to the viewport. */
-  for (const uint resource_id : IndexRange(resource_len_)) {
+   * finalized buffers below. Other compute pipelines remain available to the viewport.
+   * Scoped to that driver at runtime: Mali and Exynos devices keep the GPU path. */
+  {
+    for (const uint resource_id : IndexRange(resource_len_)) {
     const float4x4 &model_mat = matrix_buf.current().data()[resource_id].model;
     ObjectInfos &infos = infos_buf.current().data()[resource_id];
     ObjectBounds &bounds = bounds_buf.current().data()[resource_id];
@@ -220,6 +224,7 @@ void Manager::end_sync()
     infos.orco_add = (loc - size) * -orco_mul;
     infos.orco_mul = orco_mul;
   }
+  }
 #endif
 
   matrix_buf.current().push_update();
@@ -234,18 +239,21 @@ void Manager::end_sync()
 
   DRW_submission_start();
 
-  /* Dispatch compute to finalize the resources on GPU. Save a bit of CPU time. */
-#ifndef __ANDROID__
-  uint thread_groups = divide_ceil_u(resource_len_, DRW_FINALIZE_GROUP_SIZE);
-  gpu::Shader *shader = DRW_shader_draw_resource_finalize_get();
-  GPU_shader_bind(shader);
-  GPU_shader_uniform_1i(shader, "resource_len", resource_len_);
-  GPU_storagebuf_bind(matrix_buf.current(), GPU_shader_get_ssbo_binding(shader, "matrix_buf"));
-  GPU_storagebuf_bind(bounds_buf.current(), GPU_shader_get_ssbo_binding(shader, "bounds_buf"));
-  GPU_storagebuf_bind(infos_buf.current(), GPU_shader_get_ssbo_binding(shader, "infos_buf"));
-  GPU_compute_dispatch(shader, thread_groups, 1, 1);
-  GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
-#endif
+  /* Dispatch compute to finalize the resources on GPU. Save a bit of CPU time.
+   * Skipped only where the driver rejects the pipeline (see
+   * resource_finalize_needs_cpu_fallback): those devices did the same work on
+   * the CPU in end_sync already. */
+  if (!blender::draw::resource_finalize_needs_cpu_fallback()) {
+    uint thread_groups = divide_ceil_u(resource_len_, DRW_FINALIZE_GROUP_SIZE);
+    gpu::Shader *shader = DRW_shader_draw_resource_finalize_get();
+    GPU_shader_bind(shader);
+    GPU_shader_uniform_1i(shader, "resource_len", resource_len_);
+    GPU_storagebuf_bind(matrix_buf.current(), GPU_shader_get_ssbo_binding(shader, "matrix_buf"));
+    GPU_storagebuf_bind(bounds_buf.current(), GPU_shader_get_ssbo_binding(shader, "bounds_buf"));
+    GPU_storagebuf_bind(infos_buf.current(), GPU_shader_get_ssbo_binding(shader, "infos_buf"));
+    GPU_compute_dispatch(shader, thread_groups, 1, 1);
+    GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
+  }
 
   DRW_submission_end();
 

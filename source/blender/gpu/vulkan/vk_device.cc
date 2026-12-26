@@ -159,6 +159,31 @@ void VKDevice::deinit()
   is_initialized_ = false;
 }
 
+/* Flush the driver pipeline cache to disk from outside the GPU module.
+ *
+ * `VKDevice::deinit` is the only internal writer, and on Android it rarely runs:
+ * the process is killed in the background or swiped away, and the surface is
+ * torn down without destroying the context first. The result was a pipeline
+ * cache that never survived a session, so every cold start re-specialized every
+ * pipeline -- seconds of stutter that disk caching is specifically designed to
+ * remove. The NativeActivity glue calls this on APP_CMD_TERM_WINDOW, which
+ * covers the common exits (home, screen off, task switch that tears the
+ * surface). Cheap on pause: one vkGetPipelineCacheData plus a small write.
+ *
+ * Defined here rather than in a header because only the Android glue needs it,
+ * the same way GHOST_android_open_url reaches the Java side. */
+extern "C" void GPU_vulkan_android_flush_pipeline_cache()
+{
+  GPUBackend *backend = GPUBackend::get();
+  if (backend == nullptr) {
+    return;
+  }
+  VKDevice &device = static_cast<VKBackend *>(backend)->device;
+  if (device.is_initialized()) {
+    device.pipelines.write_to_disk();
+  }
+}
+
 void VKDevice::init(GHOST_IContext *ghost_context)
 {
   BLI_assert(!is_initialized());

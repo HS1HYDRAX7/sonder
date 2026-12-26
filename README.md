@@ -69,7 +69,7 @@ experiments, let alone finish them.
 
 ## Building and installing
 
-Everything you need is in **[ANDROID\_AI\_GUIDE.md](ANDROID_AI_GUIDE.md)**:
+Everything you need is in **[ANDROID AI Guide](docs/ANDROID_AI_GUIDE.md)**:
 prerequisites, the dependency build, the two feature sets, the flags that
 matter, the traps that end in a build that looks fine while the device runs old
 code, how to drive a device over ADB, and a map of every change with a link to

@@ -34,7 +34,7 @@ not fetch.
 One upstream restructuring had to be adapted rather than merged: image-view
 retirement moved out of `VKImageView`'s destructor, which this port's render-pass
 fallback depended on for invalidating its framebuffer cache. See
-[ANDROID_UPSTREAM_5_3_FINAL_STUDY.md](ANDROID_UPSTREAM_5_3_FINAL_STUDY.md) for that
+[ANDROID_UPSTREAM_5_3_FINAL_STUDY.md](docs/ANDROID_UPSTREAM_5_3_FINAL_STUDY.md) for that
 analysis, the KTX overread it uncovered and the device results.
 
 ## Selective Beta 2 stability backports (2026-10-29)
@@ -47,7 +47,7 @@ text, animation, RNA and EXR handling. This is not a full sync: retain `fefcb557
 `b28ade62` as the complete-sync anchors for a future merge.
 
 Every included upstream SHA, exclusions and validation results are recorded in
-[ANDROID_UPSTREAM_BETA2_STUDY.md](ANDROID_UPSTREAM_BETA2_STUDY.md). The resource
+[ANDROID_UPSTREAM_BETA2_STUDY.md](docs/ANDROID_UPSTREAM_BETA2_STUDY.md). The resource
 reference-counting rewrite (`da78405cd`) and dependent image-view caching fix
 (`3e9bfb97c`) are deferred for a separate review of the Android render-pass fallback.
 The separate depth/stencil feature fix (`b756b72bf`) is already implemented by the port.

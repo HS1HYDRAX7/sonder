@@ -105,8 +105,15 @@ GHOST_Context *GHOST_WindowAndroid::newDrawingContext(GHOST_TDrawingContextType 
 {
 #ifdef WITH_VULKAN_BACKEND
   if (type == GHOST_kDrawingContextTypeVulkan) {
-    GHOST_Context *context = new GHOST_ContextVK(
-        want_context_params_, native_window_, 1, 2, GHOST_GPUDevice{});
+    /* Image count follows the memory tier: 2 on constrained devices, 3 elsewhere.
+     * Fewer images on a low-RAM tiler keeps EEVEE's full-res render targets and the
+     * swapchain from competing for the same pool, at the cost of one frame of latency
+     * that a stylus-driven editor does not notice. */
+    GHOST_Context *context = new GHOST_ContextVK(want_context_params_,
+                                                 native_window_,
+                                                 1,
+                                                 int(GHOST_android_swapchain_image_count()),
+                                                 GHOST_GPUDevice{});
     if (context->initializeDrawingContext() == GHOST_kSuccess) {
       return context;
     }

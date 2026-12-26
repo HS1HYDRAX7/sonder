@@ -1138,7 +1138,7 @@ class WM_OT_url_open_preset(Operator):
           tip_("The reference manual for this version of Blender")),
          _url_from_manual),
         (('API', iface_("Python API Reference"),
-          tip_("The API reference manual for this version of Blender")),
+          tip_("The engine API reference manual for this version")),
          _url_from_api),
 
         # Static URL's.
@@ -3479,7 +3479,7 @@ class WM_MT_splash_quick_setup(Menu):
             col = split.column()
             col.operator(
                 "preferences.copy_prev",
-                text=iface_("Import Blender {:d}.{:d} Preferences", "Operator").format(*old_version),
+                text=iface_("Import Legacy Engine {:d}.{:d} Preferences", "Operator").format(*old_version),
                 icon='NONE',
                 translate=False,
             )
@@ -3506,7 +3506,7 @@ class WM_MT_splash_quick_setup(Menu):
         sub = col.column(heading="Theme")
         label = bpy.types.USERPREF_MT_interface_theme_presets.bl_label
         if label == "Presets":
-            label = "Blender Dark"
+            label = "Sonder Dark"
         sub.menu("USERPREF_MT_interface_theme_presets", text=label)
 
         col.separator()
@@ -3517,8 +3517,8 @@ class WM_MT_splash_quick_setup(Menu):
 
         sub = col.column(heading="Keymap")
         text = bpy.path.display_name(kc.name)
-        if not text:
-            text = "Blender"
+        if not text or text == "Blender":
+            text = "Sonder"
         sub.menu("USERPREF_MT_keyconfigs", text=text)
 
         if hasattr(kc_prefs, "select_mouse"):
@@ -3596,14 +3596,13 @@ class WM_MT_splash(Menu):
             more_props = col_more.operator("wm.search_single_menu", text="More...", icon='VIEWZOOM')
             more_props.menu_idname = "TOPBAR_MT_file_open_recent"
         else:
-            # Links if no recent files.
+            # Links if no recent files: Sonder destinations only.
             col2_title.label(text="Getting Started")
 
-            col2.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
-            col2.operator("wm.url_open", text="Support", icon='URL').url = "https://www.blender.org/support/"
-            col2.operator("wm.url_open", text="User Communities", icon='URL').url = "https://www.blender.org/community/"
-            col2.operator("wm.url_open", text="Get Involved", icon='URL').url = "https://www.blender.org/get-involved/"
-            col2.operator("wm.url_open_preset", text="Blender Website", icon='URL').type = 'BLENDER'
+            col2.operator("wm.url_open", text="Sonder Website", icon='URL').url = "https://monocross-studios.vercel.app/"
+            col2.operator_context = 'INVOKE_DEFAULT'
+            col2.operator("sonder.open_project", text="Open .snd Project...", icon='FILE_FOLDER')
+            col2.operator("sonder.about", text="About Sonder", icon='INFO')
 
         col_sep = layout.column()
         col_sep.separator()
@@ -3615,13 +3614,15 @@ class WM_MT_splash(Menu):
         col1 = split.column()
         sub = col1.row()
         sub.operator_context = 'INVOKE_DEFAULT'
-        sub.operator("wm.open_mainfile", text="Open...", icon='FILE_FOLDER')
+        sub.operator("sonder.open_project", text="Open Sonder Project...", icon='FILE_FOLDER')
+        col1.operator_context = 'INVOKE_DEFAULT'
+        col1.operator("wm.open_mainfile", text="Open Legacy .blend...", icon='FILEBROWSER')
         col1.operator("wm.recover_last_session", icon='RECOVER_LAST')
 
         col2 = split.column()
-
-        col2.operator("wm.url_open_preset", text="What's New", icon='URL').type = 'RELEASE_NOTES'
-        col2.operator("wm.url_open_preset", text="Donate to Blender", icon='FUND').type = 'FUND'
+        col2.operator("wm.url_open", text="Sonder Website", icon='URL').url = "https://monocross-studios.vercel.app/"
+        col2.operator_context = 'INVOKE_DEFAULT'
+        col2.operator("sonder.about", text="About Sonder", icon='INFO')
 
         layout.separator()
 
@@ -3643,7 +3644,8 @@ class WM_MT_splash_about(Menu):
 
         col = split.column(align=True)
         col.scale_y = 0.8
-        col.label(text=iface_("Version: {:s}").format(bpy.app.version_string), translate=False)
+        col.label(text="Sonder 1.0.0")
+        col.label(text=iface_("Engine: {:s}").format(bpy.app.version_string), translate=False)
         col.separator(factor=2.5)
         col.label(text=iface_("Date: {:s} {:s}").format(
             bpy.app.build_commit_date.decode("utf-8", "replace"),
@@ -3651,7 +3653,6 @@ class WM_MT_splash_about(Menu):
             translate=False,
         )
         col.label(text=iface_("Hash: {:s}").format(bpy.app.build_hash.decode("ascii")), translate=False)
-        col.label(text=iface_("Branch: {:s}").format(bpy.app.build_branch.decode("utf-8", "replace")), translate=False)
 
         # This isn't useful information on MS-Windows or Apple systems as dynamically switching
         # between windowing systems is only supported between X11/WAYLAND.
@@ -3662,18 +3663,16 @@ class WM_MT_splash_about(Menu):
         del _ghost_backend, ghost_backend
 
         col.separator(factor=2.0)
-        col.label(text="Blender is free software")
-        col.label(text="Licensed under the GNU General Public License")
+        col.label(text="Sonder is built on free software")
+        col.label(text="Engine licensed under the GNU General Public License")
+        col.label(text="Sonder project format: .snd v1")
 
         col = split.column(align=True)
         col.emboss = 'PULLDOWN_MENU'
-        col.operator("wm.url_open_preset", text="Donate", icon='FUND').type = 'FUND'
-        col.operator("wm.url_open_preset", text="What's New", icon='URL').type = 'RELEASE_NOTES'
-        col.separator(factor=2.0)
-        col.operator("wm.url_open_preset", text="Credits", icon='URL').type = 'CREDITS'
-        col.operator("wm.url_open", text="License", icon='URL').url = "https://www.blender.org/about/license/"
-        col.operator("wm.url_open", text="Blender Store", icon='URL').url = "https://store.blender.org"
-        col.operator("wm.url_open_preset", text="Blender Website", icon='URL').type = 'BLENDER'
+        col.operator("wm.url_open", text="Sonder Website", icon='URL').url = "https://monocross-studios.vercel.app/"
+        col.operator_context = 'INVOKE_DEFAULT'
+        col.operator("sonder.about", text="About Sonder", icon='INFO')
+        col.operator("sonder.save_project_as", text="Save Sonder Project As...", icon='FILE_TICK')
 
 
 class WM_MT_region_toggle_pie(Menu):

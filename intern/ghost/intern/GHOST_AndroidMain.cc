@@ -12,6 +12,10 @@
 #include "GHOST_ISystem.hh"
 #include "GHOST_SystemAndroid.hh"
 
+#ifdef __ANDROID__
+#  include "GHOST_AndroidMemoryTier.hh"
+#endif
+
 #include <android/log.h>
 #include <android_native_app_glue.h>
 #include <cstdio>
@@ -59,6 +63,11 @@ struct bContext;
 int GHOST_android_launch(int argc, const char **argv);
 void WM_main_loop_body(bContext *C);
 }  // namespace blender
+
+/* Implemented in the Vulkan backend (vk_device.cc): persists the driver pipeline
+ * cache so the next cold start skips pipeline specialization. Declared here
+ * because the windowing layer must not include GPU headers. */
+extern "C" void GPU_vulkan_android_flush_pipeline_cache();
 
 static blender::bContext *g_context = nullptr;
 static bool g_blender_launched = false;
@@ -205,6 +214,14 @@ static void on_app_cmd(android_app *app, int32_t cmd)
       if (GHOST_ISystem::getSystem()) {
         android_system()->handleNativeWindowTerm();
       }
+      /* The surface is going away -- home, screen off, or a task switch. Blender's
+       * own exit path rarely runs on Android (the process is usually killed in the
+       * background), so this pause is the reliable moment to persist the Vulkan
+       * pipeline cache; without it every cold start paid for pipeline
+       * specialization again. Blender may not exist yet on the first term. */
+      if (g_blender_launched) {
+        GPU_vulkan_android_flush_pipeline_cache();
+      }
       break;
     default:
       break;
@@ -272,6 +289,19 @@ extern "C" void android_main(struct android_app *app)
   app->onAppCmd = on_app_cmd;
   app->onInputEvent = on_input_event;
 
+  /* Publish the device tier before Blender init, so every module that cannot
+   * reach GHOST's headers (draw/EEVEE, render, ...) reads the same classification
+   * through the environment, the way BLENDER_ANDROID_DEVICE is already passed to
+   * the Python side. Computed once, cached inside the GHOST helpers. */
+  {
+    char tier[16];
+    snprintf(tier, sizeof(tier), "%d", (int)GHOST_android_performance_tier());
+    setenv("BLENDER_ANDROID_PERF_TIER", tier, true);
+    setenv("BLENDER_ANDROID_LOW_MEMORY",
+           GHOST_android_is_low_memory_device() ? "1" : "0",
+           true);
+  }
+
   while (!app->destroyRequested) {
     int events;
     android_poll_source *source;
@@ -279,8 +309,16 @@ extern "C" void android_main(struct android_app *app)
      * block, so we fall through to render every frame. `GHOST_android_launch`
      * runs the whole init inside `source->process` and sets `g_context`
      * mid-drain, so the timeout must be re-evaluated after each event rather
-     * than captured once — otherwise the loop blocks forever and never renders. */
-    int timeout = g_context ? 0 : -1;
+     * than captured once — otherwise the loop blocks forever and never renders.
+     *
+     * Battery: with the surface gone (screen off, app switched away, orientation
+     * swap mid-flight) there is nothing to present to, and Blender's own redraws
+     * are queued behind the window state anyway. Rendering into the void kept a
+     * core spinning at 100% for the whole time the app was invisible. Blocking on
+     * the looper hands the thread to the scheduler until Android has something to
+     * say; the next APP_CMD_INIT_WINDOW wakes the poll and the wake path re-pushes
+     * the focus + update events that repaint the reborn surface. */
+    int timeout = (g_context && app->window != nullptr) ? 0 : -1;
     while (ALooper_pollOnce(timeout, nullptr, &events, (void **)&source) >= 0) {
       if (source) {
         source->process(app, source);
@@ -288,12 +326,12 @@ extern "C" void android_main(struct android_app *app)
       if (app->destroyRequested) {
         return;
       }
-      if (g_context) {
+      if (g_context && app->window != nullptr) {
         timeout = 0;
       }
     }
 
-    if (g_context) {
+    if (g_context && app->window != nullptr) {
       blender::WM_main_loop_body(g_context);
     }
   }

@@ -9,6 +9,70 @@ change, say what it does for the user, and put the commit hash at the end.
 
 ## New Features
 
+* Sonder: a distinct 3D creation app on the Blender 5.3.1 Android port, own
+  branding (`studio.monocross.sonder`), `.snd` native project format with full
+  `.blend` compatibility, integrated C++ physics core (`libsonder_core.so`:
+  rigid/soft bodies, gravity, collisions, friction, elasticity, density, mass,
+  inertia, constraints), enhanced modeling/animation/rendering tooling, mobile
+  touch UI, installable signed APK. `SONDER.md` documents architecture, format,
+  native link recipe, verified checks and unperformed device tests.
+
+* Sonder branding: official logo (`sonder.png`) and splash (`sonder-splash.png`)
+  replace Blender visual assets; mipmap/adaptive launcher icons generated from
+  `sonder.png`; old Blender-branded vector drawables removed; compiled Blender
+  logo inside `libblender.so` cannot change without a full native rebuild and is
+  documented honestly. Banner slot empty by design.
+
+* `.snd` format: ZIP with stored-first `mimetype`
+  (`application/vnd.sonder.snd`), `manifest.json`, `project.json`,
+  `blobs/<key>`, optional `compat.blend`; save/load/serialize/version/checksum
+  /migration in pure Python (`snd.py`, no bpy), extensive `.blend` compatibility
+  preserved via a compressed native scene copy.
+
+* Physics core: double-precision, +Z up, wxyz quaternions, deterministic;
+  rigid bodies (sphere/box, density or explicit mass, friction, restitution,
+  damping, impulses), soft/deformable bodies (shape matching, volume
+  preservation, vertex-limit guard), ground plane, distance constraints,
+  live viewport preview and baking to keyframes/shape keys; adjustable quality
+  per device tier; 24,183 host checks pass.
+
+* Sonder APK: repackage pipeline overlays 29 runtime files onto the released
+  5.3.1 base, javac/D8 build both Java activities, aapt2 links resources,
+  200 base `.so` files preserved byte-identical plus `libsonder_core.so`
+  (34,480 bytes, shared-bionic linked, 22 `sonder_*` exports), zipalign +
+  apksigner v2/v3, independent 127-point verifier passes. Host/static
+  verification only — no device/emulator attached.
+
+* Device performance tiers drive render quality. Startup classifies the device
+  (RAM + core count, `debug.blender.tier` to override) into lite/mid/full and
+  publishes it to every module through `BLENDER_ANDROID_PERF_TIER`. EEVEE scales
+  its shadow pool by tier (48/64/128 MB), drops one shadow LOD and single-samples
+  viewport soft shadows on lite devices, and the UI density adapts to phones vs
+  tablets. Draw-side helpers live in `draw_device_tier.hh`.
+
+* The Vulkan pipeline cache now survives the session. It was written only from
+  `VKDevice::deinit`, which Android rarely runs (the process is killed in the
+  background), so every cold start re-specialized every pipeline -- seconds of
+  stutter. The NativeActivity glue flushes it on `APP_CMD_TERM_WINDOW`
+  (`GPU_vulkan_android_flush_pipeline_cache`), covering home, screen off and task
+  switches.
+
+* The Adreno 750 compute-pipeline workarounds (`draw_resource_finalize` and
+  multi-draw command generation) are scoped to that driver at runtime instead of
+  all of Android. Mali and Exynos devices -- including this port's documented
+  Galaxy Tab S8 FE target -- regain the GPU path and visibility compaction, so
+  off-screen geometry is culled again instead of drawn.
+
+* Frame pacing is configurable (`debug.blender.pacing`: 0 immediate, 1 fifo,
+  2 mailbox) with FIFO as the Android default; swapchain image count follows the
+  memory tier (2 on low-RAM devices); and the NativeActivity loop blocks when the
+  surface is gone instead of rendering into the void at 100% CPU.
+
+* GitHub Actions workflow builds the APK end to end (`.github/workflows/
+  android-apk.yml`): cached dependency prefix in two jobs, host codegen tools,
+  cross-compile, package, optional release-key signing from repository secrets,
+  APK artifact upload. First run 4-6 h, cached runs under 2 h.
+
 * Updated to Blender 5.3 final, the released `v5.3.0` tag, from the 5.3 Beta anchor
   543 commits earlier. File subversion 31. Brings everything upstream fixed between
   beta and release, including the Vulkan resource-reference rewrite that Beta 2 had

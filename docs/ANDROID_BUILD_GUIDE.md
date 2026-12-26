@@ -1055,3 +1055,41 @@ candidate. EEVEE must pass both the live orbit and the cube's cast shadow on a
 plane in the viewport and final render. Incomplete validation fails.
 See [tests/README.md](build_files/android/tests/README.md) for reference generation,
 prerequisites, individual APK checks and the known-bad control.
+
+---
+
+## Building on GitHub Actions (no local toolchain needed)
+
+`.github/workflows/android-apk.yml` builds an installable APK in the cloud:
+cross-compiles the dependency prefix, the host codegen tools and libblender.so,
+then packages and uploads `blender-android-<config>-apk` as a run artifact.
+
+1. Push this repository to GitHub. **Name the repo without spaces** (`blender-mobile`,
+   not `blender mobile`): the workspace path appears inside CMake caches and several
+   build scripts are not quoted for it.
+2. Run the workflow manually (Actions tab -> android-apk -> Run workflow) and pick
+   the config. `lite` is the practical default; `full` adds Cycles, USD, ffmpeg and
+   the rest and needs the much longer dependency build.
+3. First run builds ~40 cross-compiled libraries across two dependency jobs
+   (4-6 h together, inside each job's timeout). The prefix and the host tools are
+   cached, so later runs only rebuild what changed — typically under 2 h to a
+   finished APK.
+4. Download the artifact, `unzip`, and sideload the APK. `SHA256SUMS.txt` is next
+   to it. The APK is signed with the persistent debug keystore unless release
+   secrets are configured (below), so it installs as an update only over builds
+   signed with the same key.
+
+Release signing: add repository secrets `BLENDER_ANDROID_KEYSTORE_B64`
+(`base64 -w0 release.keystore`), `BLENDER_ANDROID_KS_PASS`,
+`BLENDER_ANDROID_KEY_PASS` and `BLENDER_ANDROID_KEY_ALIAS`. The workflow
+re-signs the packaged APK with that key and verifies it.
+
+Known limits of the CI path:
+- Dependency cache is keyed on `build_files/android/deps/build.sh`; editing any
+  single recipe invalidates the whole prefix (rebuild) rather than patching one
+  library.
+- The 6 h per-job ceiling is why the dependencies are split into two jobs; if the
+  `full` part 2 grows past it, move the ffmpeg chain into a third job the same way.
+- Device validation (`--release` render gate) still needs a connected device; CI
+  produces and signs the candidate, the render regression suite runs where the
+  hardware is.

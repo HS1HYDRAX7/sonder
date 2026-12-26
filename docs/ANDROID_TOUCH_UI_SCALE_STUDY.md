@@ -789,7 +789,7 @@ it rather than grabbing the edge.
 
 **8. `--reconfigure` and `--repackage`.** The DNA field needs the first. Any
 change under `scripts/` needs the second. Both traps are silent, both are in
-[ANDROID_AI_GUIDE.md](ANDROID_AI_GUIDE.md).
+[ANDROID_AI_GUIDE.md](docs/ANDROID_AI_GUIDE.md).
 
 ---
 
@@ -881,7 +881,7 @@ See Part 7 for why the dialog was never clipped to the window in the first place
 # Part 10: How to check it on the device
 
 Rotation is a variable, so force it rather than turning the phone
-([ANDROID_AI_GUIDE.md](ANDROID_AI_GUIDE.md), Part 2):
+([ANDROID_AI_GUIDE.md](docs/ANDROID_AI_GUIDE.md), Part 2):
 
 ```bash
 adb shell settings put system accelerometer_rotation 0

@@ -721,10 +721,10 @@ def km_window(params):
         # File operations
         op_menu("TOPBAR_MT_file_new", {"type": 'N', "value": 'PRESS', "ctrl": True}),
         op_menu("TOPBAR_MT_file_open_recent", {"type": 'O', "value": 'PRESS', "shift": True, "ctrl": True}),
-        ("wm.open_mainfile", {"type": 'O', "value": 'PRESS', "ctrl": True}, None),
-        ("wm.save_mainfile", {"type": 'S', "value": 'PRESS', "ctrl": True},
+        ("sonder.open_project", {"type": 'O', "value": 'PRESS', "ctrl": True}, None),
+        ("sonder.save_project", {"type": 'S', "value": 'PRESS', "ctrl": True},
          {"properties": [("show_save_modified_images_dialog", True)]}),
-        ("wm.save_as_mainfile", {"type": 'S', "value": 'PRESS', "shift": True, "ctrl": True},
+        ("sonder.save_project_as", {"type": 'S', "value": 'PRESS', "shift": True, "ctrl": True},
          {"properties": [("show_save_modified_images_dialog", True)]}),
         ("wm.save_mainfile",
          {"type": 'S', "value": 'PRESS', "ctrl": True, "alt": True},

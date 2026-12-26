@@ -12,6 +12,7 @@
 #include "GPU_debug.hh"
 
 #include "draw_command.hh"
+#include "draw_device_tier.hh"
 #include "draw_pass.hh"
 #include "draw_shader.hh"
 #include "draw_view.hh"
@@ -857,6 +858,13 @@ void DrawMultiBuf::generate_commands(Vector<Header, 0> & /*headers*/,
 
   if (prototype_count_ > 0) {
 #ifdef __ANDROID__
+    if (blender::draw::resource_finalize_needs_cpu_fallback())
+    /* Qualcomm's Adreno 750 Android driver rejects the command-generation compute shader. Build
+     * the same indirect commands on the CPU without visibility compaction. This keeps rendering
+     * correct at the cost of drawing off-screen resources, which is preferable for the Android
+     * compatibility profile. Scoped to that driver at runtime: other Android GPUs keep the
+     * compute path below and the visibility compaction it provides. */
+    {
     UNUSED_VARS(visibility_buf);
     /* Qualcomm's Adreno 750 Android driver rejects the command-generation compute shader. Build
      * the same indirect commands on the CPU without visibility compaction. This keeps rendering
@@ -945,7 +953,10 @@ void DrawMultiBuf::generate_commands(Vector<Header, 0> & /*headers*/,
     resource_id_buf_.push_update();
     command_buf_.push_update();
     GPU_storagebuf_sync_as_indirect_buffer(command_buf_);
-#else
+    }
+    else
+#endif
+    {
     gpu::Shader *shader = DRW_shader_draw_command_generate_get();
     GPU_shader_bind(shader);
     GPU_shader_uniform_1i(shader, "prototype_len", prototype_count_);
@@ -962,7 +973,7 @@ void DrawMultiBuf::generate_commands(Vector<Header, 0> & /*headers*/,
     /* TODO(@fclem): Investigate moving the barrier in the bind function. */
     GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
     GPU_storagebuf_sync_as_indirect_buffer(command_buf_);
-#endif
+    }
   }
 
   GPU_debug_group_end();

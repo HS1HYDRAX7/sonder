@@ -37,8 +37,10 @@
 
 static android_app *g_android_app = nullptr;
 
-/* Hold a finger this long without moving to get a right-click. */
-static constexpr uint64_t TOUCH_LONG_PRESS_MS = 500;
+/* Hold a finger this long without moving to get a right-click. Tier-aware: read
+ * once from GHOST_android_long_press_ms() rather than a constant, so a device
+ * profile can tune it (500 ms matches Android's own long-press timeout). */
+static uint64_t TOUCH_LONG_PRESS_MS = 500;
 /* Movement past this (in pixels) makes the press a left-button drag. Sized for a
  * fingertip on a dense tablet panel, so resting jitter does not cancel a hold. */
 static constexpr int32_t TOUCH_SLOP_PX = 48;
@@ -89,6 +91,9 @@ GHOST_SystemAndroid::GHOST_SystemAndroid()
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   start_time_ = uint64_t(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+  /* Resolved once here rather than at the constant, so a device-tier override in
+   * GHOST_android_long_press_ms() applies to every comparison below. */
+  TOUCH_LONG_PRESS_MS = GHOST_android_long_press_ms();
 }
 
 GHOST_SystemAndroid::~GHOST_SystemAndroid() = default;
@@ -196,8 +201,14 @@ GHOST_IContext *GHOST_SystemAndroid::createOffscreenContext(GHOST_GPUSettings gp
 {
 #ifdef WITH_VULKAN_BACKEND
   const GHOST_ContextParams context_params = GHOST_CONTEXT_PARAMS_FROM_GPU_SETTINGS(gpu_settings);
-  GHOST_Context *context = new GHOST_ContextVK(
-      context_params, nullptr, 1, 2, GHOST_GPUDevice{});
+  /* Offscreen contexts follow the same memory-tiered image count as the window:
+   * fewer images on constrained devices trims backing memory that would otherwise
+   * sit idle behind a target the user never sees. */
+  GHOST_Context *context = new GHOST_ContextVK(context_params,
+                                               nullptr,
+                                               1,
+                                               int(GHOST_android_swapchain_image_count()),
+                                               GHOST_GPUDevice{});
   if (context->initializeDrawingContext() == GHOST_kSuccess) {
     return context;
   }

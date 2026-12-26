@@ -1,0 +1,315 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Build the Android APK on GitHub Actions.
+#
+# The full pipeline mirrors build_files/android/BUILDING.md:
+#   1. cross-compile the dependency prefix (build_files/android/deps/build.sh),
+#   2. build the native host codegen tools with the same feature flags,
+#   3. cross-compile libblender.so with the NDK,
+#   4. package + sign the APK (build_files/android/apk/package.sh).
+#
+# Steps 1-2 are cached: after the first successful run of a given source tree,
+# only step 3-4 (a couple of hours) runs. Trigger manually from the Actions tab
+# and pick the config; the finished APK appears under the run's artifacts, and a
+# copy is kept in the workflow cache as blender-<cfg>-latest.apk.
+#
+# First-run cost: the two dependency jobs build ~40 cross-compiled libraries on
+# a 4-core runner and can take 4-6 h together. Later runs skip them via cache.
+#
+# Release signing: put the keystore as a base64 string in the secret
+# BLENDER_ANDROID_KEYSTORE_B64, the passwords in BLENDER_ANDROID_KS_PASS /
+# BLENDER_ANDROID_KEY_PASS, and the alias in BLENDER_ANDROID_KEY_ALIAS.
+# When the secrets exist the APK is signed with that key; otherwise the
+# persistent debug keystore is used (fine for sideloading).
+
+name: android-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: 'Feature set: lite (small, no Cycles) or full (everything)'
+        required: true
+        default: 'lite'
+        type: choice
+        options: [lite, full]
+      force_deps:
+        description: 'Rebuild dependencies even when cached'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  BUILD_BASE: /home/runner/blender_build_android
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Dependencies, part 1: foundation libraries through OpenColorIO.
+  # Sequential part 2 restores this cache and continues the same prefix, so the
+  # two jobs together cover the full order from BUILDING.md within one job's
+  # 6 h limit.
+  deps-core:
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk/ndk/* \
+                      /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+                      /usr/share/dotnet /usr/local/share/boost
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Install host tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-14 g++-14 patchelf
+          python3 -m pip install --quiet --break-system-packages meson mako
+          gcc-14 --version | head -1
+
+      - name: Install Android SDK parts
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.1" >/dev/null
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Restore dependency cache (part 1)
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/blender_build_android/lib/android_arm64
+          key: blender-android-deps-core-${{ inputs.config }}-${{ hashFiles('build_files/android/deps/build.sh') }}
+          restore-keys: blender-android-deps-core-${{ inputs.config }}-
+
+      - name: Build dependencies (part 1)
+        run: |
+          set -euo pipefail
+          mkdir -p "$BUILD_BASE"
+          build_files/android/deps/build.sh \
+            zlib zstd deflate imath fmt tbb openexr png pugixml jpeg brotli \
+            freetype harfbuzz webp tiff openjpeg expat yamlcpp pystring \
+            minizipng opencolorio
+          echo "[ci] dependency prefix:"
+          du -sh "$BUILD_BASE/lib/android_arm64"/*/lib 2>/dev/null | tail -5
+
+  # ---------------------------------------------------------------------------
+  # Dependencies, part 2: everything the lite build needs beyond part 1. The
+  # full config adds the heavy tail (ffmpeg chain, USD, LLVM, OpenVDB, embree,
+  # OIDN, gmp, manifold, ceres, haru, fftw, openpgl) below.
+  deps-rest:
+    needs: deps-core
+    if: ${{ !cancelled() && needs.deps-core.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk/ndk/* \
+                      /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+                      /usr/share/dotnet /usr/local/share/boost
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          df -h /
+
+      - name: Install host tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-14 g++-14 patchelf
+          python3 -m pip install --quiet --break-system-packages meson mako
+
+      - name: Install Android SDK parts
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.1" >/dev/null
+
+      - name: Restore dependency cache (part 1)
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/blender_build_android/lib/android_arm64
+          key: blender-android-deps-core-${{ inputs.config }}-${{ hashFiles('build_files/android/deps/build.sh') }}
+          restore-keys: blender-android-deps-core-${{ inputs.config }}-
+
+      - name: Build dependencies (part 2, lite)
+        if: ${{ inputs.config == 'lite' }}
+        run: |
+          set -euo pipefail
+          build_files/android/deps/build.sh \
+            opensubdiv robinmap openimageio potrace sqlite libffi openssl \
+            lzma bzip2 python numpy eigen sse2neon fribidi abseil \
+            vulkan_headers meshoptimizer shaderc ktx
+
+      - name: Build dependencies (part 2, full)
+        if: ${{ inputs.config == 'full' }}
+        run: |
+          set -euo pipefail
+          build_files/android/deps/build.sh \
+            opensubdiv robinmap openimageio potrace sqlite libffi openssl \
+            lzma bzip2 python numpy eigen sse2neon fribidi abseil \
+            vulkan_headers meshoptimizer shaderc ktx \
+            ogg vorbis theora opus lame aom x265 vpx x264 ffmpeg \
+            gmp manifold ceres haru fftw3 embree openpgl openvdb
+
+      # Saved AFTER part 2 so the key covers the complete prefix the apk job
+      # needs. Keyed on run_id: immutable per run, immutable for the apk job.
+      - name: Save combined dependency cache
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/blender_build_android/lib/android_arm64
+          key: blender-android-deps-${{ inputs.config }}-${{ github.run_id }}
+
+  # ---------------------------------------------------------------------------
+  # Host codegen tools + cross-compile + package.
+  apk:
+    needs: deps-rest
+    if: ${{ !cancelled() && needs.deps-rest.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/local/lib/android/sdk/ndk/* \
+                      /usr/local/.ghcup /opt/hostedtoolcache/CodeQL \
+                      /usr/share/dotnet /usr/local/share/boost
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          # Also clear the SDK packages we do not use to make room for the build.
+          sudo rm -rf "$ANDROID_HOME/tools" "$ANDROID_HOME/tools-proto" 2>/dev/null || true
+          df -h /
+
+      - name: Install host tooling
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-14 g++-14 patchelf
+          python3 -m pip install --quiet --break-system-packages meson mako
+
+      - name: Install Android SDK parts
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "platforms;android-35" "build-tools;35.0.1" >/dev/null
+
+      # Host codegen tools (makesdna/makesrna/...) link TBB and friends; the
+      # linux_x64 precompiled library submodule supplies them, exactly as the
+      # desktop buildbots use it. Only this one submodule is fetched: the others
+      # are multi-GB and unused here.
+      - name: Fetch lib/linux_x64 for host tools
+        run: |
+          set -euo pipefail
+          git config credential.helper '!f() { echo username=; echo password=; }; f'
+          git -c submodule.lib/linux_x64.update=checkout \
+              submodule update --init --depth 1 lib/linux_x64
+          du -sh lib/linux_x64
+
+      - name: Restore dependency cache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/blender_build_android/lib/android_arm64
+          key: blender-android-deps-${{ inputs.config }}-${{ github.run_id }}
+          restore-keys: |
+            blender-android-deps-${{ inputs.config }}-
+            blender-android-deps-core-${{ inputs.config }}-
+
+      - name: Restore host tools cache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/blender_build_android/build_host_tools_${{ inputs.config }}
+          key: blender-android-hosttools-${{ inputs.config }}-${{ hashFiles('build_files/cmake/**/*.cmake', 'source/blender/makesdna/**', 'source/blender/makesrna/**') }}
+          restore-keys: blender-android-hosttools-${{ inputs.config }}-
+
+      - name: Configure + build host codegen tools
+        run: |
+          set -euo pipefail
+          mkdir -p "$BUILD_BASE"
+          cmake -S . -B "$BUILD_BASE/build_host_tools_${{ inputs.config }}" -G Ninja \
+            -C build_files/android/android_features_${{ inputs.config }}.cmake \
+            -DWITH_CROSSCOMPILED_TOOLS=OFF \
+            -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 \
+            -DWITH_HEADLESS=ON -DWITH_X11_XINPUT=OFF -DWITH_AUDASPACE=OFF \
+            -DCMAKE_BUILD_RPATH="$GITHUB_WORKSPACE/lib/linux_x64/tbb/lib"
+          ninja -C "$BUILD_BASE/build_host_tools_${{ inputs.config }}" \
+            makesdna makesrna datatoc msgfmt shader_tool
+
+      - name: Cross-compile libblender.so
+        run: |
+          set -euo pipefail
+          cmake -S . -B "$BUILD_BASE/build_android_${{ inputs.config }}" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-31 \
+            -DBUILD_BASE="$BUILD_BASE" -DCMAKE_BUILD_TYPE=Release \
+            -DBLENDER_ANDROID_CONFIG=${{ inputs.config }}
+          ninja -C "$BUILD_BASE/build_android_${{ inputs.config }}" \
+            blender bf_intern_meshopt_bridge bf_intern_draco_bridge
+
+      - name: Package APK
+        run: |
+          set -euo pipefail
+          BLENDER_ANDROID_CONFIG=${{ inputs.config }} BUILD="$BUILD_BASE/build_android_${{ inputs.config }}" \
+            bash build_files/android/apk/package.sh
+
+      - name: Sign with release key (when secrets configured)
+        env:
+          KS_B64: ${{ secrets.BLENDER_ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.BLENDER_ANDROID_KS_PASS }}
+          KEY_PASS: ${{ secrets.BLENDER_ANDROID_KEY_PASS }}
+          KEY_ALIAS: ${{ secrets.BLENDER_ANDROID_KEY_ALIAS }}
+        if: ${{ env.KS_B64 != '' }}
+        run: |
+          set -euo pipefail
+          STAGE="$BUILD_BASE/android_apk_stage_${{ inputs.config }}"
+          APK="$STAGE/blender-${{ inputs.config }}.apk"
+          echo "$KS_B64" | base64 -d > release.keystore
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" sign \
+            --ks release.keystore --ks-pass "pass:$KS_PASS" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:${KEY_PASS:-$KS_PASS}" "$APK"
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify "$APK"
+          rm -f release.keystore
+          echo "[ci] APK re-signed with the release key"
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          STAGE="$BUILD_BASE/android_apk_stage_${{ inputs.config }}"
+          mkdir -p apks
+          cp -v "$STAGE"/blender-*.apk apks/
+          ls -lh apks/
+          sha256sum apks/*.apk > apks/SHA256SUMS.txt
+          cat apks/SHA256SUMS.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-android-${{ inputs.config }}-apk
+          path: |
+            apks/*.apk
+            apks/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
